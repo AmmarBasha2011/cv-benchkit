@@ -523,8 +523,34 @@ def compute_confusion_matrix(
     """Compute an object-detection confusion matrix.
 
     Predictions are matched to ground-truth boxes using IoU. The matrix has
-    shape ``(num_classes + 1, num_classes + 1)`` where the last row/column
-    represents the "background" class (unmatched GT = FN, unmatched pred = FP).
+    shape ``(num_classes + 1, num_classes + 1)`` where the last row and column
+    represent the background class.
+
+    The background index is ``num_classes``. It is not an actual object
+    class; it is an extra index used to record unmatched detections.
+
+    - The last column (background as predicted class) records false
+    negatives: ground-truth objects that were not detected.
+    - The last row (background as ground-truth class) records false
+    positives: predictions that did not match any ground-truth object.
+    - The diagonal entries represent correctly matched detections.
+    - Other object-class entries represent incorrect class predictions.
+
+    For example, with two object classes (cat=0 and dog=1), the
+    background index is 2:
+
+    .. code-block:: text
+
+                    Predicted
+                    Cat  Dog  Background
+        Actual Cat     5    1       2
+            Dog     0    4       1
+        Background    3    2       0
+
+    Here, the last column contains 2 missed cats and 1 missed dog
+    (false negatives). The last row contains 3 false-positive cat
+    predictions and 2 false-positive dog predictions.
+
 
     Parameters
     ----------
