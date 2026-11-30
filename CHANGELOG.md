@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-11-30
+
+### Added
+- **Soft-NMS (`compute_soft_nms`)**: Implemented Soft-NMS (`method="linear"` and `method="gaussian"`) with `O(N)` greedy score decay following Bodla et al. (ICCV 2017) and exported it from `cv_benchkit` ([#93](https://github.com/udayraj1238/cv-benchkit/pull/93) by [@ritanjay](https://github.com/ritanjay)).
+- **CLI Reference Guide**: Added initial `docs/cli_reference.md` covering `cv-benchkit convert`, `cv-benchkit validate`, options, behavior, examples, and exit codes ([#19](https://github.com/udayraj1238/cv-benchkit/pull/19) by [@agenticsymphony-tech](https://github.com/agenticsymphony-tech)).
+
+### Documentation
+- **`xyxy_to_xywh` NumPy Docstrings & Doctests**: Added a `Notes` section and 8 runnable `Examples` doctests covering list, 1D/2D NumPy array, PyTorch tensor, and empty inputs ([#94](https://github.com/udayraj1238/cv-benchkit/pull/94) by [@crx-21](https://github.com/crx-21)).
+- **`compute_confusion_matrix` Background Layout Docs**: Documented that background uses index `num_classes` with false negatives in the last column, false positives in the last row, and a `3 × 3` two-class example ([#95](https://github.com/udayraj1238/cv-benchkit/pull/95) by [@SandeshKumar1](https://github.com/SandeshKumar1)).
+
 ## [0.2.3] - 2026-11-26
 
 ### Added
