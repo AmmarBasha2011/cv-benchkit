@@ -542,6 +542,95 @@ def yolo_to_coco(
     return COCODataset(images=images, annotations=annotations, categories=categories)
 
 
+def cvat_to_coco(
+    xml_content_or_path: str | Path,
+    category_names: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Convert CVAT XML 1.1 image annotations to COCO JSON format.
+
+    Parameters
+    ----------
+    xml_content_or_path : str | Path
+        Path to a CVAT XML file, or a string containing valid CVAT XML content.
+    category_names : Sequence[str] | None
+        Ordered category names with 1-based IDs. If omitted, category names are
+        discovered from box labels and sorted alphabetically.
+
+    Returns
+    -------
+    dict[str, Any]
+        A validated COCO dataset with ``images``, ``annotations``, and ``categories``.
+
+    Raises
+    ------
+    ValueError
+        If ``category_names`` is provided and a box contains an unknown label.
+    xml.etree.ElementTree.ParseError
+        If the supplied XML is malformed.
+    """
+    if isinstance(xml_content_or_path, Path):
+        root = ET.parse(xml_content_or_path).getroot()
+    else:
+        try:
+            is_file = Path(xml_content_or_path).is_file()
+        except OSError:
+            is_file = False
+        root = (
+            ET.parse(xml_content_or_path).getroot()
+            if is_file
+            else ET.fromstring(xml_content_or_path)
+        )
+
+    image_elements = root.findall("image")
+    if category_names is None:
+        names = sorted(
+            {box.attrib["label"] for image in image_elements for box in image.findall("box")}
+        )
+    else:
+        names = list(category_names)
+
+    name_to_id = {name: category_id for category_id, name in enumerate(names, start=1)}
+    categories = [
+        COCOCategory(id=category_id, name=name) for category_id, name in enumerate(names, start=1)
+    ]
+    images: list[COCOImage] = []
+    annotations: list[COCOAnnotation] = []
+    annotation_id = 1
+
+    for image_element in image_elements:
+        image = COCOImage(
+            id=int(image_element.attrib["id"]),
+            file_name=image_element.attrib["name"],
+            width=int(image_element.attrib["width"]),
+            height=int(image_element.attrib["height"]),
+        )
+        images.append(image)
+
+        for box in image_element.findall("box"):
+            label = box.attrib["label"]
+            if label not in name_to_id:
+                msg = f"Unknown CVAT label {label!r}; expected one of {names!r}"
+                raise ValueError(msg)
+
+            x = float(box.attrib["xtl"])
+            y = float(box.attrib["ytl"])
+            width = float(box.attrib["xbr"]) - x
+            height = float(box.attrib["ybr"]) - y
+            annotations.append(
+                COCOAnnotation(
+                    id=annotation_id,
+                    image_id=image.id,
+                    category_id=name_to_id[label],
+                    bbox=[x, y, width, height],
+                    area=width * height,
+                )
+            )
+            annotation_id += 1
+
+    dataset = COCODataset(images=images, annotations=annotations, categories=categories)
+    return dataset.model_dump(mode="json")
+
+
 def coco_to_voc(
     coco: COCODataset,
     output_dir: Path | str,
