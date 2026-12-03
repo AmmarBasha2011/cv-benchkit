@@ -5,6 +5,7 @@ Subcommands
 - ``cv-benchkit convert`` — convert between dataset formats
 - ``cv-benchkit validate`` — validate a COCO JSON file
 - ``cv-benchkit stats`` — print summary statistics of a COCO JSON file
+- ``cv-benchkit lint`` — audit a COCO JSON file for dataset quality issues
 """
 
 from __future__ import annotations
@@ -99,6 +100,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Print the statistics as JSON.",
+    )
+
+    # ── lint ─────────────────────────────────────────────────────────────
+    lint_p = sub.add_parser("lint", help="Audit a COCO JSON file for dataset quality issues.")
+    lint_p.add_argument("file", help="Path to the COCO JSON file.")
+    lint_p.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with code 1 if any issues are found.",
+    )
+    lint_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the lint report as JSON.",
     )
 
     # ── filter ───────────────────────────────────────────────────────────
@@ -378,6 +393,143 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+_LINT_RULES = (
+    "out_of_bounds",
+    "duplicate_annotations",
+    "unused_categories",
+    "unannotated_images",
+    "degenerate_boxes",
+)
+
+
+def _lint_coco(coco: COCODataset) -> dict[str, Any]:
+    images = {img.id: img for img in coco.images}
+
+    out_of_bounds: list[dict[str, Any]] = []
+    degenerate_boxes: list[dict[str, Any]] = []
+    duplicate_groups: dict[tuple[int, int, tuple[float, ...]], list[int]] = {}
+
+    for ann in coco.annotations:
+        x, y, w, h = ann.bbox
+        image = images.get(ann.image_id)
+        if image is not None and (x < 0 or y < 0 or x + w > image.width or y + h > image.height):
+            out_of_bounds.append(
+                {
+                    "annotation_id": ann.id,
+                    "image_id": ann.image_id,
+                    "bbox": list(ann.bbox),
+                    "image_size": [image.width, image.height],
+                }
+            )
+        if w <= 0 or h <= 0:
+            degenerate_boxes.append(
+                {"annotation_id": ann.id, "image_id": ann.image_id, "bbox": list(ann.bbox)}
+            )
+        key = (ann.image_id, ann.category_id, tuple(ann.bbox))
+        duplicate_groups.setdefault(key, []).append(ann.id)
+
+    duplicates: list[dict[str, Any]] = [
+        {
+            "image_id": image_id,
+            "category_id": category_id,
+            "bbox": list(bbox),
+            "annotation_ids": sorted(ids),
+        }
+        for (image_id, category_id, bbox), ids in duplicate_groups.items()
+        if len(ids) > 1
+    ]
+    duplicates.sort(key=lambda d: d["annotation_ids"][0])
+
+    used_categories = {ann.category_id for ann in coco.annotations}
+    annotated_images = {ann.image_id for ann in coco.annotations}
+    unused_categories = [
+        {"id": cat.id, "name": cat.name}
+        for cat in sorted(coco.categories, key=lambda c: c.id)
+        if cat.id not in used_categories
+    ]
+    unannotated_images = [
+        {"id": img.id, "file_name": img.file_name}
+        for img in sorted(coco.images, key=lambda i: i.id)
+        if img.id not in annotated_images
+    ]
+
+    issues: dict[str, list[dict[str, Any]]] = {
+        "out_of_bounds": sorted(out_of_bounds, key=lambda d: d["annotation_id"]),
+        "duplicate_annotations": duplicates,
+        "unused_categories": unused_categories,
+        "unannotated_images": unannotated_images,
+        "degenerate_boxes": sorted(degenerate_boxes, key=lambda d: d["annotation_id"]),
+    }
+    summary: dict[str, int] = {rule: len(issues[rule]) for rule in _LINT_RULES}
+    summary = {"total_issues": sum(summary.values()), **summary}
+    return {"summary": summary, "issues": issues}
+
+
+def _format_lint(report: dict[str, Any]) -> str:
+    def describe(rule: str, issue: dict[str, Any]) -> str:
+        if rule == "out_of_bounds":
+            width, height = issue["image_size"]
+            return (
+                f"annotation {issue['annotation_id']} (image {issue['image_id']}): "
+                f"bbox {issue['bbox']} exceeds {width}x{height} image"
+            )
+        if rule == "duplicate_annotations":
+            return (
+                f"annotations {issue['annotation_ids']} (image {issue['image_id']}, "
+                f"category {issue['category_id']}): identical bbox {issue['bbox']}"
+            )
+        if rule == "unused_categories":
+            return f"category {issue['id']} ({issue['name']}) has no annotations"
+        if rule == "unannotated_images":
+            return f"image {issue['id']} ({issue['file_name']}) has no annotations"
+        return (
+            f"annotation {issue['annotation_id']} (image {issue['image_id']}): "
+            f"bbox {issue['bbox']} has zero or negative width/height"
+        )
+
+    titles = {
+        "out_of_bounds": "Out-of-bounds boxes",
+        "duplicate_annotations": "Duplicate annotations",
+        "unused_categories": "Unused categories",
+        "unannotated_images": "Unannotated images",
+        "degenerate_boxes": "Zero-area or inverted boxes",
+    }
+    total = report["summary"]["total_issues"]
+    if total == 0:
+        return "No issues found."
+    lines: list[str] = []
+    for rule in _LINT_RULES:
+        found = report["issues"][rule]
+        if not found:
+            continue
+        lines.append(f"{titles[rule]} ({len(found)})")
+        lines.extend(f"  {describe(rule, issue)}" for issue in found)
+        lines.append("")
+    lines.append(f"Found {total} issue(s).")
+    return "\n".join(lines)
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    if not path.exists():
+        print(f"Error: file {path} not found.", file=sys.stderr)
+        return 1
+    if path.is_dir():
+        print(f"Error: {path} is a directory, expected a JSON file.", file=sys.stderr)
+        return 1
+    try:
+        coco = validate_coco_file(path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Validation FAILED: {exc}", file=sys.stderr)
+        return 1
+    report = _lint_coco(coco)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(_format_lint(report))
+    return 1 if args.strict and report["summary"]["total_issues"] else 0
+
+
 def _cmd_filter(args: argparse.Namespace) -> int:
     input_path = Path(args.file)
     output_path = Path(args.output)
@@ -494,6 +646,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_validate(args)
     if args.command == "stats":
         return _cmd_stats(args)
+    if args.command == "lint":
+        return _cmd_lint(args)
     if args.command == "filter":
         return _cmd_filter(args)
 
