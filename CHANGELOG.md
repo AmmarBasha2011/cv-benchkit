@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-04
+
+### Added
+- **Dataset Quality Audit CLI (`cv-benchkit lint`)**: Added `cv-benchkit lint` (`--strict`, `--json`) to detect out-of-bounds bounding boxes, duplicate annotations, unused categories, unannotated images, and zero-area or inverted boxes in COCO datasets ([#99](https://github.com/udayraj1238/cv-benchkit/pull/99) by [@crx-21](https://github.com/crx-21)).
+- **CVAT XML to COCO Converter (`cvat_to_coco`)**: Added `cvat_to_coco` supporting raw CVAT XML 1.1 strings or file paths with alphabetical or explicit category mapping and Pydantic COCO validation, exported from `cv_benchkit` ([#98](https://github.com/udayraj1238/cv-benchkit/pull/98) by [@priyanshiranawat15](https://github.com/priyanshiranawat15)).
+- **LabelMe JSON to COCO Converter (`labelme_to_coco`)**: Added `labelme_to_coco` supporting single JSON files or sorted directories, rectangle (including reversed points) and polygon tight-bbox conversion, dimension/path validation, and exported it from `cv_benchkit` ([#100](https://github.com/udayraj1238/cv-benchkit/pull/100) by [@priyanshiranawat15](https://github.com/priyanshiranawat15)).
+
+### Documentation
+- **CLI Reference Expansion**: Updated `docs/cli_reference.md` to document `--version`, `convert` input validation guards, `stats`, and `filter` ([#97](https://github.com/udayraj1238/cv-benchkit/pull/97) by [@Sohana-018](https://github.com/Sohana-018)).
+
 ## [0.2.4] - 2026-11-30
 
 ### Added
