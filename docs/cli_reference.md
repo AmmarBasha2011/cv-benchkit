@@ -1,9 +1,9 @@
 # CLI Reference
 
-`cv-benchkit` provides commands to convert, validate, summarize and filter computer-vision datasets.
+`cv-benchkit` provides commands to convert, validate, summarize, audit and filter computer-vision datasets.
 
 ```bash
-cv-benchkit [-h] [--version] {convert,validate,stats,filter} ...
+cv-benchkit [-h] [--version] {convert,validate,stats,lint,filter} ...
 ```
 
 | Subcommand | Description |
@@ -11,6 +11,7 @@ cv-benchkit [-h] [--version] {convert,validate,stats,filter} ...
 | `convert` | Convert between dataset formats. |
 | `validate` | Validate a COCO JSON file. |
 | `stats` | Print summary statistics of a COCO JSON file. |
+| `lint` | Audit a COCO JSON file for dataset quality issues. |
 | `filter` | Filter a COCO dataset by category or bounding-box area. |
 
 | Option | Description |
@@ -134,6 +135,76 @@ If the file does not exist, is a directory, or fails COCO validation, an error i
 
 ---
 
+## `cv-benchkit lint`
+
+Audit a valid COCO JSON file for dataset quality issues.
+
+```bash
+cv-benchkit lint [--strict] [--json] FILE
+```
+
+### Arguments and options
+
+| Argument / flag | Description |
+|-----------------|-------------|
+| `FILE` | Path to the COCO JSON file. |
+| `--strict` | Exit with code `1` if the audit finds any issues. |
+| `--json` | Print the lint report as JSON. |
+| `-h`, `--help` | Show help and exit. |
+
+### Audit rules
+
+| Rule | Reports |
+|------|---------|
+| `out_of_bounds` | Boxes with `x < 0`, `y < 0`, `x + width > image width`, or `y + height > image height`. |
+| `duplicate_annotations` | Groups of annotations with the same image ID, category ID, and bounding box. |
+| `unused_categories` | Categories with no annotations. |
+| `unannotated_images` | Images with no annotations. |
+| `degenerate_boxes` | Boxes with zero or negative width or height. |
+
+### Output and examples
+
+The default text report prints `No issues found.` for a clean file. When the audit finds issues, it groups them by rule and ends with `Found N issue(s).` For example, `cv-benchkit lint annotations.json` might print:
+
+```text
+Unused categories (1)
+  category 2 (cat) has no annotations
+
+Found 1 issue(s).
+```
+
+Use `cv-benchkit lint --strict --json annotations.json` to produce a machine-readable report and fail a CI check if the audit finds issues. For the same input, the JSON report is:
+
+```json
+{
+  "summary": {
+    "total_issues": 1,
+    "out_of_bounds": 0,
+    "duplicate_annotations": 0,
+    "unused_categories": 1,
+    "unannotated_images": 0,
+    "degenerate_boxes": 0
+  },
+  "issues": {
+    "out_of_bounds": [],
+    "duplicate_annotations": [],
+    "unused_categories": [{"id": 2, "name": "cat"}],
+    "unannotated_images": [],
+    "degenerate_boxes": []
+  }
+}
+```
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | The audit completed. With `--strict`, this also means it found no issues. |
+| `1` | `--strict` found issues, or `FILE` is missing, is a directory, contains invalid JSON, or fails COCO validation. |
+| `2` | Argument parsing error, such as omitting `FILE`. |
+
+---
+
 ## `cv-benchkit filter`
 
 Filter a COCO dataset by category or bounding-box area. The result is written to the COCO JSON file given with `-o`. Use an output path that differs from `FILE` to keep the original: the command does not check for this, so using the same path would overwrite the input.
@@ -190,5 +261,5 @@ The command prints an error to stderr and exits with code `1` if:
 | Code | Meaning |
 |------|---------|
 | `0` | Success. |
-| `1` | Error (invalid arguments, missing file, or validation failure). |
+| `1` | Command error (for example, a missing file or validation failure), or findings from `lint --strict`. |
 | `2` | Argument parsing error (raised by `argparse`, e.g. missing required flag). |
