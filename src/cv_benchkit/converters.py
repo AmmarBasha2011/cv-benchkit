@@ -631,6 +631,137 @@ def cvat_to_coco(
     return dataset.model_dump(mode="json")
 
 
+def _labelme_bbox(shape: dict[str, Any]) -> list[float]:
+    """Return a COCO xywh box for a supported LabelMe shape."""
+    shape_type = shape.get("shape_type")
+    raw_points = shape.get("points")
+    if not isinstance(raw_points, list):
+        raise TypeError("LabelMe shape points must be a list")
+
+    try:
+        points = [(float(point[0]), float(point[1])) for point in raw_points]
+    except (IndexError, TypeError, ValueError) as exc:
+        raise ValueError("LabelMe shape points must contain numeric x/y pairs") from exc
+
+    if shape_type == "rectangle":
+        if len(points) != 2:
+            raise ValueError("LabelMe rectangle shapes must contain exactly two points")
+    elif shape_type == "polygon":
+        if len(points) < 3:
+            raise ValueError("LabelMe polygon shapes must contain at least three points")
+    else:
+        raise ValueError(f"Unsupported LabelMe shape type: {shape_type!r}")
+
+    x_values = [point[0] for point in points]
+    y_values = [point[1] for point in points]
+    min_x = min(x_values)
+    min_y = min(y_values)
+    return [min_x, min_y, max(x_values) - min_x, max(y_values) - min_y]
+
+
+def labelme_to_coco(
+    labelme_dir_or_file: str | Path,
+    categories: list[str] | None = None,
+) -> COCODataset:
+    """Convert LabelMe JSON annotation file(s) to a validated COCO dataset.
+
+    Parameters
+    ----------
+    labelme_dir_or_file : str | Path
+        Path to one LabelMe JSON file or a directory containing JSON files.
+    categories : list[str] | None
+        Ordered category names with 1-based IDs. If omitted, labels are
+        discovered across all input files and sorted alphabetically.
+
+    Returns
+    -------
+    COCODataset
+        Validated COCO dataset containing images, annotations, and categories.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the input path does not exist.
+    ValueError
+        If the input is not a JSON file or directory, image metadata is invalid,
+        a shape is malformed or unsupported, or an explicit category is missing.
+    """
+    input_path = Path(labelme_dir_or_file)
+    if not input_path.exists():
+        raise FileNotFoundError(input_path)
+
+    if input_path.is_file():
+        if input_path.suffix.lower() != ".json":
+            raise ValueError(f"Expected a LabelMe JSON file, got: {input_path}")
+        json_paths = [input_path]
+    elif input_path.is_dir():
+        json_paths = sorted(
+            path
+            for path in input_path.iterdir()
+            if path.is_file() and path.suffix.lower() == ".json"
+        )
+    else:
+        raise ValueError(f"Expected a LabelMe JSON file or directory, got: {input_path}")
+
+    if not json_paths:
+        return COCODataset(images=[], annotations=[], categories=[])
+
+    documents: list[tuple[Path, dict[str, Any]]] = []
+    discovered_labels: set[str] = set()
+    for json_path in json_paths:
+        document: dict[str, Any] = json.loads(json_path.read_text(encoding="utf-8"))
+        shapes = document.get("shapes", [])
+        if not isinstance(shapes, list):
+            raise TypeError(f"LabelMe shapes must be a list in {json_path}")
+        for shape in shapes:
+            if not isinstance(shape, dict):
+                raise TypeError(f"Each LabelMe shape must be an object in {json_path}")
+            label = shape.get("label")
+            if not isinstance(label, str) or not label:
+                raise ValueError(f"Each LabelMe shape must have a non-empty label in {json_path}")
+            discovered_labels.add(label)
+        documents.append((json_path, document))
+
+    category_names = sorted(discovered_labels) if categories is None else list(categories)
+    name_to_id = {name: category_id for category_id, name in enumerate(category_names, start=1)}
+    coco_categories = [
+        COCOCategory(id=category_id, name=name)
+        for category_id, name in enumerate(category_names, start=1)
+    ]
+
+    images: list[COCOImage] = []
+    annotations: list[COCOAnnotation] = []
+    annotation_id = 1
+    for image_id, (json_path, document) in enumerate(documents, start=1):
+        image_path = document.get("imagePath")
+        if not isinstance(image_path, str) or not image_path:
+            raise ValueError(f"Missing or invalid imagePath in {json_path}")
+
+        width = document.get("imageWidth")
+        height = document.get("imageHeight")
+        if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+            raise ValueError(f"imageWidth and imageHeight must be positive integers in {json_path}")
+
+        images.append(COCOImage(id=image_id, file_name=image_path, width=width, height=height))
+        for shape in document.get("shapes", []):
+            label = shape["label"]
+            if label not in name_to_id:
+                raise ValueError(f"Label {label!r} not in categories")
+            bbox = _labelme_bbox(shape)
+            annotations.append(
+                COCOAnnotation(
+                    id=annotation_id,
+                    image_id=image_id,
+                    category_id=name_to_id[label],
+                    bbox=bbox,
+                    area=bbox[2] * bbox[3],
+                )
+            )
+            annotation_id += 1
+
+    return COCODataset(images=images, annotations=annotations, categories=coco_categories)
+
+
 def coco_to_voc(
     coco: COCODataset,
     output_dir: Path | str,
