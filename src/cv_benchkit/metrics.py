@@ -94,9 +94,29 @@ def compute_giou(
 ) -> NDArray[np.floating[Any]]:
     """Compute the pairwise Generalized IoU (GIoU) matrix.
 
-    GIoU = IoU - |C \\ (A U B)| / |C|
+    For two boxes ``A`` and ``B`` in xyxy format, a box area is
+    ``|A| = (x2 - x1)(y2 - y1)``. Writing ``I`` for the intersection area, the
+    union area is ``|A U B| = |A| + |B| - I`` and
 
-    where C is the smallest enclosing box of A and B.
+        GIoU = IoU - |C \\ (A U B)| / |C|
+
+    where ``C`` is the smallest axis-aligned box enclosing both ``A`` and
+    ``B``, built from the outer corners:
+
+        C = (min(Ax1, Bx1), min(Ay1, By1), max(Ax2, Bx2), max(Ay2, By2))
+
+    The union lies inside ``C``, so the region ``C \\ (A U B)`` is never
+    negative and its area follows from the areas the metric already computes:
+
+        |C \\ (A U B)| = |C| - |A U B| = |C| - |A| - |B| + I
+
+    so the penalty term is ``(|C| - |A| - |B| + I) / |C|``. The result is ``1``
+    for identical boxes and approaches ``-1`` as ``C`` grows relative to the
+    union, which is the small, widely separated case.
+
+    Degenerate inputs follow the implementation below: when the union has zero
+    area the IoU term is ``0``, and when ``|C| == 0`` (both boxes collapse to
+    the same point) the penalty term is skipped, so GIoU equals IoU.
 
     Parameters
     ----------
@@ -115,6 +135,22 @@ def compute_giou(
     ValueError
         If an input has more than two dimensions, or a box has the wrong number
         of coordinates, non-finite coordinates, or inverted corners.
+
+    Examples
+    --------
+    Two 2x2 boxes overlapping in a 1x1 corner. The union is ``4 + 4 - 1 = 7``
+    and the enclosing box is ``3 x 3``, so GIoU is ``1/7 - 2/9``:
+
+    >>> import numpy as np
+    >>> a = np.array([[0.0, 0.0, 2.0, 2.0]])
+    >>> b = np.array([[1.0, 1.0, 3.0, 3.0]])
+    >>> np.round(compute_giou(a, b), 4)
+    array([[-0.0794]])
+
+    Identical boxes leave no region outside the union and give exactly ``1``:
+
+    >>> compute_giou(a, a)
+    array([[1.]])
     """
     boxes_a = _normalize_boxes(boxes_a)
     boxes_b = _normalize_boxes(boxes_b)
